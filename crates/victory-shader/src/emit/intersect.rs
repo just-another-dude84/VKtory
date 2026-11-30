@@ -281,33 +281,63 @@ impl<'a> Lower<'a> {
     /// `count` dwords of 64 bytes of a node from their byte `base` + `offset`
     /// (`base` computed, `offset` fixed), read four at a time.
     fn bvh_node_words(&mut self, at: NodeAt, base: Option<V>, offset: u32, count: u32) -> Vec<V> {
+        self.bvh_node_words_of(at, &[base], offset, count).remove(0)
+    }
+
+    /// [`Self::bvh_node_words`] of several `bases` at once: every byte address
+    /// is made first, then the loads follow back to back with nothing between
+    /// them. A node in title memory is read through a per-lane view handle,
+    /// which NIR makes uniform with one waterfall loop per load; it shares a
+    /// loop only between loads that are adjacent and use the same handle, and
+    /// any instruction between two loads splits the group (learnings
+    /// gpu-time.md, "Title memory by address (gpu-3)"). Each load's dwords
+    /// are taken out after the last load. One entry of the result per base.
+    fn bvh_node_words_of(
+        &mut self,
+        at: NodeAt,
+        bases: &[Option<V>],
+        offset: u32,
+        count: u32,
+    ) -> Vec<Vec<V>> {
         let (undef, align) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
         let (handle, start_byte) = match at {
             NodeAt::Buffer { handle, byte } | NodeAt::Memory { handle, byte, .. } => (handle, byte),
         };
-        let mut out = Vec::with_capacity(count as usize);
-        for start in (0..count).step_by(4) {
-            let n = (count - start).min(4);
-            let node_byte = offset + 4 * start;
-            let mut byte = start_byte;
-            let c = self.cur;
-            if let Some(b) = base {
-                byte = self.s.m.bin(c, Bin::Add, byte, b);
+        let c = self.cur;
+        // (base index, dword count) and the byte of every load, in load order.
+        let mut loads = Vec::new();
+        for (b, base) in bases.iter().enumerate() {
+            for start in (0..count).step_by(4) {
+                let n = (count - start).min(4);
+                let node_byte = offset + 4 * start;
+                let mut byte = start_byte;
+                if let Some(base) = base {
+                    byte = self.s.m.bin(c, Bin::Add, byte, *base);
+                }
+                let k = self.s.m.i32(node_byte);
+                let byte = self.s.m.bin(c, Bin::Add, byte, k);
+                let mask = self.s.m.i8((1u8 << n) - 1);
+                loads.push((b, n, byte, mask));
             }
-            let k = self.s.m.i32(node_byte);
-            let byte = self.s.m.bin(c, Bin::Add, byte, k);
-            let mask = self.s.m.i8((1u8 << n) - 1);
-            let r = self.s.op(
-                c,
-                "rawBufferLoad.f32",
-                Attr::ReadOnly,
-                self.s.t.res_ret,
-                139,
-                &[handle, byte, undef, mask, align],
-            );
+        }
+        let results: Vec<V> = loads
+            .iter()
+            .map(|&(_, _, byte, mask)| {
+                self.s.op(
+                    c,
+                    "rawBufferLoad.f32",
+                    Attr::ReadOnly,
+                    self.s.t.res_ret,
+                    139,
+                    &[handle, byte, undef, mask, align],
+                )
+            })
+            .collect();
+        let mut out = vec![Vec::with_capacity(count as usize); bases.len()];
+        for (&(b, n, _, _), r) in loads.iter().zip(results) {
             for k in 0..n {
                 let f = self.s.m.extract(c, r, k);
-                out.push(self.as_int(f));
+                out[b].push(self.as_int(f));
             }
         }
         out
@@ -498,13 +528,20 @@ impl<'a> Lower<'a> {
         let map = self.s.m.select(c, is2, maps[2], maps[3]);
         let map = self.s.m.select(c, is1, maps[1], map);
         let map = self.s.m.select(c, is0, maps[0], map);
+        // All three vertex addresses first, then the three loads back to
+        // back (one waterfall loop for a per-lane view handle), then the
+        // subtractions: the same operations, in the same order per vertex.
+        let bytes: Vec<Option<V>> = [first, i, j]
+            .map(|n| {
+                let nibble = self.s.m.bin(c, Bin::Shl, n, k2);
+                let vertex = self.s.m.bin(c, Bin::LShr, map, nibble);
+                let vertex = self.s.m.bin(c, Bin::And, vertex, k15);
+                Some(self.s.m.bin(c, Bin::Mul, vertex, k12))
+            })
+            .to_vec();
+        let vertices = self.bvh_node_words_of(at, &bytes, 0, 3);
         let mut p = Vec::with_capacity(3);
-        for n in [first, i, j] {
-            let nibble = self.s.m.bin(c, Bin::Shl, n, k2);
-            let vertex = self.s.m.bin(c, Bin::LShr, map, nibble);
-            let vertex = self.s.m.bin(c, Bin::And, vertex, k15);
-            let byte = self.s.m.bin(c, Bin::Mul, vertex, k12);
-            let words = self.bvh_node_words(at, Some(byte), 0, 3);
+        for words in vertices {
             // Relative to the ray's origin.
             let r: Vec<V> = (0..3)
                 .map(|a| {
