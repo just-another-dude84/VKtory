@@ -28,6 +28,7 @@ impl VulkanBackend {
         if key.min_lod != 0 {
             ci = ci.push_next(&mut min_lod);
         }
+        self.check_view(key.image, key.fmt, "descriptor");
         let v = unsafe { self.d.dev.create_image_view(&ci, None) }.map_err(|e| format!("create_image_view {key:?}: {e}"))?;
         self.views.insert(key, v);
         self.views_of.entry(key.image).or_default().push(key);
@@ -36,6 +37,7 @@ impl VulkanBackend {
 
     /// Takes the views made of `image` out of the view cache (to retire them with it).
     pub(crate) fn take_views(&mut self, image: vk::Image) -> Vec<vk::ImageView> {
+        self.life.fmt_lists.remove(&image);
         self.views_of.remove(&image).unwrap_or_default().iter().filter_map(|k| self.views.remove(k)).collect()
     }
 

@@ -48,6 +48,8 @@ pub(crate) enum Place {
 pub(crate) struct Life {
     /// The next `make_image` takes GTT memory (`Place::Gtt`), taken by it.
     pub(crate) next_in_gtt: bool,
+    /// The VkImageFormatListCreateInfo lists of images made with one (dcclist.rs; here to keep lib.rs from growing).
+    pub(crate) fmt_lists: HashMap<vk::Image, Vec<vk::Format>>,
     /// The start of the view heap a placed view was last written into (`write_slot`): slot addresses of nulled slots.
     pub(crate) heap: u64,
     /// Images in GTT memory now, with their approximate bytes.

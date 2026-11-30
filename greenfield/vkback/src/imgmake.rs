@@ -65,7 +65,11 @@ impl VulkanBackend {
         if ty == vk::ImageType::TYPE_3D {
             flags |= vk::ImageCreateFlags::TYPE_2D_ARRAY_COMPATIBLE;
         }
-        let ci = vk::ImageCreateInfo::default()
+        // DCC on RADV GFX10.3 needs a format list on a MUTABLE_FORMAT image (dcclist.rs).
+        let samples = desc.samples.max(1);
+        let list = self.dcc_list(fmt, usage, ty, extent, mips, layers, samples);
+        let mut flist = vk::ImageFormatListCreateInfo::default().view_formats(list.as_deref().unwrap_or(&[]));
+        let mut ci = vk::ImageCreateInfo::default()
             .flags(flags)
             .image_type(ty)
             .format(fmt)
@@ -76,9 +80,20 @@ impl VulkanBackend {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .initial_layout(vk::ImageLayout::UNDEFINED);
+        if list.is_some() {
+            ci = ci.push_next(&mut flist);
+        }
         unsafe {
             let t0 = crate::tick::Tick::now();
             let image = self.d.dev.create_image(&ci, None).map_err(|e| format!("create_image {desc:?}: {e}"))?;
+            match list {
+                Some(l) => {
+                    self.life.fmt_lists.insert(image, l);
+                }
+                None => {
+                    self.life.fmt_lists.remove(&image);
+                }
+            }
             self.pf("img:   of which vkCreateImage", t0);
             let tq = crate::tick::Tick::now();
             let req = self.d.dev.get_image_memory_requirements(image);
@@ -195,6 +210,7 @@ impl VulkanBackend {
             .initial_layout(vk::ImageLayout::PREINITIALIZED);
         unsafe {
             let Ok(image) = self.d.dev.create_image(&ci, None) else { return Ok(None) };
+            self.life.fmt_lists.remove(&image);
             let layout = self.d.dev.get_image_subresource_layout(image, vk::ImageSubresource { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, array_layer: 0 });
             let req = self.d.dev.get_image_memory_requirements(image);
             let fits = layout.offset == 0 && layout.row_pitch == pitch && req.memory_type_bits & (1 << ty) != 0 && off % req.alignment.max(1) == 0 && req.size <= remaining;

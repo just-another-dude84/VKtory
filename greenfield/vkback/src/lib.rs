@@ -26,6 +26,7 @@ pub mod shader;
 pub mod viewdesc;
 pub mod live;
 pub mod switches;
+mod dcclist;
 mod remade;
 mod selfread;
 pub mod present;
@@ -2549,7 +2550,7 @@ impl VulkanBackend {
             .format(fmt)
             .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(aspect).base_mip_level(mip).level_count(1).base_array_layer(layer).layer_count(layers))
             .push_next(&mut usage);
-        let v = unsafe { self.d.dev.create_image_view(&ci, None) }.map_err(|e| e.to_string())?;
+        let v = self.make_target_view(image, fmt, &ci)?;
         self.attach_cache.insert(key, v);
         self.attach_of.entry(image).or_default().push(key);
         Ok((v, ext, layers))

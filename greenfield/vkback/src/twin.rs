@@ -96,6 +96,8 @@ impl VulkanBackend {
             }
             unsafe {
                 let image = self.d.dev.create_image(&ci, None).ok()?;
+                // Not MUTABLE_FORMAT, no list (dcclist.rs): a reused handle must not keep a dead image's list.
+                self.life.fmt_lists.remove(&image);
                 let req = self.d.dev.get_image_memory_requirements(image);
                 let _tag = umem::memreport::tag("vkback twin");
                 let Ok(mem) = self.own_memory(req, image) else {
