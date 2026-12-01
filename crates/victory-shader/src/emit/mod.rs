@@ -641,26 +641,12 @@ pub fn emit(
         if !splits.is_empty() {
             let why = std::env::var_os("VICTORY_WAVE_WHY").is_some();
             let halves = native.wave64 && lower::host_max_wave() == 32;
-            // (with the loops its lanes outside EXEC run taken wave-wide too: [`lower::lane_loops`])
-            let (tried, wider_refused) = prefer_wider(
-                widen(c, native, p, &splits, why, true),
-                || widen(c, native, p, &splits, why, false),
-                halves,
-            );
-            match tried {
+            // (with the loops its lanes outside EXEC run taken wave-wide too: [`lower::lane_loops`]; no form
+            // without them: it reads a stale lane behind those loops, and no store program needs it)
+            match widen(c, native, p, &splits, why, true) {
                 Ok((shader, wave)) if !(halves && wave == Some(64)) => {
                     if why {
                         eprintln!("SCALAR-SPLITS {} branches taken wave-wide", splits.len());
-                    }
-                    let mut shader = shader;
-                    // (counted by the renderer, rule 32: the form without those loops reads a stale lane
-                    // behind them)
-                    if let Some(e) = wider_refused {
-                        eprintln!(
-                            "victory-shader: {LOOPS_KEPT} ({e}); the first-lane reads behind those loops \
-                             may read a stale lane"
-                        );
-                        shader.kept_per_lane = Some(LOOPS_KEPT);
                     }
                     return Ok(shader);
                 }
@@ -688,31 +674,6 @@ pub fn emit(
         shader.kept_per_lane = kept_per_lane;
         shader
     })
-}
-
-/// What [`HostShader::kept_per_lane`] says when the loops lanes outside EXEC run stayed per lane
-/// ([`lower::lane_loops`]) while the rest of the wave-wide form was taken.
-const LOOPS_KEPT: &str = "the loops lanes outside EXEC run could not be taken wave-wide";
-
-/// The wave-wide form with the loops lanes outside EXEC run taken wave-wide (`wider`), or, where that
-/// is refused or needs wider waves than the host has (`halves`), the one without them (`plain`).
-/// The second value says why the wider form was refused when `plain` is the answer; when neither
-/// form completes, `plain`'s result is the one given.
-fn prefer_wider<T>(
-    wider: Result<(T, Option<u32>), ShaderError>,
-    plain: impl FnOnce() -> Result<(T, Option<u32>), ShaderError>,
-    halves: bool,
-) -> (Result<(T, Option<u32>), ShaderError>, Option<String>) {
-    let done = |r: &Result<(T, Option<u32>), ShaderError>| matches!(r, Ok((_, wave)) if !(halves && *wave == Some(64)));
-    if done(&wider) {
-        return (wider, None);
-    }
-    let plain = plain();
-    let why = done(&plain).then(|| match &wider {
-        Ok((_, w)) => format!("needs wave {w:?}"),
-        Err(e) => e.to_string(),
-    });
-    (plain, why)
 }
 
 /// [`emit`] past the wave-wide try: the per-lane form, and the other forms a refusal of it

@@ -80,8 +80,9 @@ Agent distshadow, branch greenfield/distshadow (worktree <checkout>). Data:
   pointer). The console reads the first lane of EXEC.
 - **Fix:** once some branch is wave-wide, `lower::lane_loops` names the per-lane `vccz`/`vccnz` branches of a loop
   that holds EXEC-guarded vector code and leaves to unguarded vector code; `emit` and `widen` take them wave-wide
-  (`waveAnyTrue`/`waveAllTrue`; lanes outside EXEC leave with the rest; the read keeps its EXEC guard). Where that
-  form is refused the one without them is taken and `kept_per_lane` says so. a1b20bc4: 29 -> 37 wave-wide branches.
+  (`waveAnyTrue`/`waveAllTrue`; lanes outside EXEC leave with the rest; the read keeps its EXEC guard). No form
+  without them (it reads the stale lane): where the wave-wide form is refused, the per-lane form and its
+  `kept_per_lane` count apply as before. a1b20bc4: 29 -> 37 wave-wide branches.
   TRANSLATOR_VERSION 11. Test: `emit::lane_loop_tests`.
 - **Whole-store diff (rule 15, compute programs of the shader store, translate-dir old vs new):** 12 of 2,734 change
   (a1b20bc4, e8c96235, the CS_TraceShadowRays_* family, CS_ResolveVBuffer, CS_DefragHeap_ComputeRelocations,

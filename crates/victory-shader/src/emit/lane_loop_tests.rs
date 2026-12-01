@@ -175,23 +175,3 @@ fn native_all_lanes() -> NativeProgram {
         0xBF81_0000, // s_endpgm
     ])
 }
-
-/// The choice between the two forms: the wider one when it completes; else the plain one, saying why the
-/// wider one was refused; when neither completes, the plain one's error.
-#[test]
-fn the_plain_form_is_taken_where_the_wider_is_refused() {
-    use crate::ShaderError::Unsupported;
-    let refused = || Unsupported { offset: 0, what: "a wave-wide branch where not every lane runs" };
-    let other = || Unsupported { offset: 0, what: "something else" };
-    let (r, why) = super::prefer_wider(Ok((1, Some(32))), || panic!("not asked"), false);
-    assert!(matches!(r, Ok((1, _))) && why.is_none());
-    let (r, why) = super::prefer_wider(Err(refused()), || Ok((2, Some(32))), false);
-    assert!(matches!(r, Ok((2, _))));
-    assert!(why.is_some_and(|w| w.contains("not every lane runs")));
-    // a wider form that needs 64-lane waves on a host of 32 is refused too
-    let (r, why) = super::prefer_wider(Ok((1, Some(64))), || Ok((2, Some(32))), true);
-    assert!(matches!(r, Ok((2, _))) && why.is_some());
-    // neither completes: the plain form's error
-    let (r, why) = super::prefer_wider::<u32>(Err(refused()), || Err(other()), false);
-    assert!(matches!(r, Err(Unsupported { what: "something else", .. })) && why.is_none());
-}
